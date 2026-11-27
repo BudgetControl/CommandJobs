@@ -22,7 +22,6 @@ class BillReminder extends JobCommand
     protected string $command = 'entry:check-bill-reminder';
 
     private const ENTRY_TYPES = [
-        \Budgetcontrol\Library\Entity\Entry::incoming->value,
         \Budgetcontrol\Library\Entity\Entry::expenses->value,
         \Budgetcontrol\Library\Entity\Entry::debit->value
     ];
@@ -30,7 +29,7 @@ class BillReminder extends JobCommand
     public function configure()
     {
         $this->setName($this->command)
-            ->addOption('days', null, InputOption::VALUE_REQUIRED, 'Number of days to check for planned entries', 2)
+            ->addOption('days', null, InputOption::VALUE_REQUIRED, 'Calendar days before the due date', 1)
             ->setDescription('Check bill reminders')
             ->setHelp("This command check if there are any bill reminders");
     }
@@ -40,6 +39,11 @@ class BillReminder extends JobCommand
         $this->output = $output;
         Log::info('Check bill reminders');
         $days = (int) $input->getOption('days');
+
+        if ($days < 1) {
+            $output->writeln('<error>Days must be at least 1.</error>');
+            return Command::FAILURE;
+        }
 
         $entries = $this->findFuturePlannedEntries($days);
         foreach ($entries as $entry) {
@@ -63,7 +67,7 @@ class BillReminder extends JobCommand
 
                 foreach ($users as $user) {
                     // Set cache key per user and entry to prevent duplicate notifications
-                    $this->setNotifyKey("bill_reminder_{$entry->id}_{$user->uuid}");
+                    $this->setNotifyKey("bill_reminder_{$entry->uuid}_{$user->uuid}_" . Carbon::parse($entry->date_time)->format('Y-m-d'));
                     
                     $dataToNotify = new \Budgetcontrol\jobs\Domain\Entities\NotificationData(
                         $user->uuid,
@@ -86,17 +90,16 @@ class BillReminder extends JobCommand
     /**
      * Finds planned entries that are scheduled for the future within a specified number of days.
      *
-     * @param int $days The number of days ahead to look for planned entries. Defaults to 2.
+     * @param int $days The number of days ahead to look for planned entries. Defaults to 1.
      * @return array The list of future planned entries found within the specified time frame.
      */
-    private function findFuturePlannedEntries(int $days = 3)
+    private function findFuturePlannedEntries(int $days = 1)
     {
-        // find all planned entry will be active in next $days days
-        $date = new \DateTime();
-        $date->modify("+$days days");
-        $dateString = $date->format('Y-m-d H:i:s');
+        $start = Carbon::today()->addDays($days);
+        $end = $start->copy()->addDay();
 
-        $entries = Entry::where('date_time', '<=', $dateString)
+        $entries = Entry::where('date_time', '>=', $start->format('Y-m-d H:i:s'))
+            ->where('date_time', '<', $end->format('Y-m-d H:i:s'))
             ->where('planned', true)
             ->whereIn('type', self::ENTRY_TYPES)
             ->get()
@@ -111,7 +114,7 @@ class BillReminder extends JobCommand
         return match ($lang) {
             'en' => "at {$date->format('Y-m-d H:i:s')} with amount {$entry->amount} {$entry->note} (workspace: {$workspaceName})",
             'es' => "a las {$date->format('Y-m-d H:i:s')} con un monto de {$entry->amount} {$entry->note} (workspace: {$workspaceName})",
-            'it' => "il {$date->format('d/m/Y')} di €{$entry->amount} {$entry->note} (workspace: {$workspaceName})",
+            'it' => "il {$date->format('d/m/Y')} di {$entry->amount} {$entry->note} (workspace: {$workspaceName})",
             default => throw new \InvalidArgumentException("Unsupported language: $lang"),
         };
     }

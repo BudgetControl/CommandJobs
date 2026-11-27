@@ -33,7 +33,7 @@ class BillReminderTest extends CommandTestCase
         $definition = $command->getDefinition();
         
         $this->assertTrue($definition->hasOption('days'));
-        $this->assertEquals(2, $definition->getOption('days')->getDefault());
+        $this->assertEquals(1, $definition->getOption('days')->getDefault());
     }
 
     public function testCommandExecutesWithDefaultDays(): void

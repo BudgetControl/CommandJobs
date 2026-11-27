@@ -50,3 +50,17 @@ php console bank:sync
 
 The command returns a nonzero exit status if any account fails. Keep the service
 endpoint on the private network.
+
+# Payment due reminders
+
+The scheduled `entry:check-bill-reminder` job sends a push to each workspace
+member for planned expenses and debits due on the following calendar day.
+It runs daily at 08:00 UTC in the Serverless configuration. Calendar dates use
+the PHP runtime timezone; configure that timezone consistently with the stored
+entry dates. The recurring-entry generation job must also be running, as it
+creates the planned transactions consumed by the reminder.
+
+Use a persistent cache shared by job invocations (for example Redis or DynamoDB)
+for notification deduplication, and configure `NOTIFICATION_MS_URL` and
+`API_SECRET` for the Notifications service. Users need registered push tokens.
+The `--days` option selects a different future calendar day when running manually.

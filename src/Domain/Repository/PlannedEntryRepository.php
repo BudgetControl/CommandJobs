@@ -33,7 +33,7 @@ class PlannedEntryRepository extends Repository {
     public function plannedEntryOfTheMonth()
     {
         $plannedEntry = ModelPlannedEntry::with('labels')
-            ->where('date_time', '<=', Carbon::now()->endOfMonth())
+            ->where('date_time', '<=', Carbon::now()->endOfMonth()->max(Carbon::tomorrow()->endOfDay()))
             ->whereNull('deleted_at')
             ->where(function ($query) {
                 $query->whereNull('end_date_time')

@@ -13,7 +13,7 @@ class PushNotificationService extends HttpService {
      */
     public function sendNotification(NotificationData $data): void
     {
-        $url = '/notify/message/send';
+        $url = '/notify/message/send/' . rawurlencode($data->getUserUuid());
         $this->invoke('POST', $url, $data->toArray());
     }
 

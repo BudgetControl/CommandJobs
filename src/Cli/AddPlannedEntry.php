@@ -68,7 +68,7 @@ class AddPlannedEntry extends JobCommand
                         $next = new DateTimeImmutable((string) $entry->date_time);
                         $end = $entry->end_date_time ? new DateTimeImmutable((string) $entry->end_date_time) : null;
                         [$dates, $next] = Recurrence::occurrences(
-                            $next, $entry->period, new DateTimeImmutable('last day of this month 23:59:59'), $end
+                            $next, $entry->planning, new DateTimeImmutable(Carbon::now()->endOfMonth()->max(Carbon::tomorrow()->endOfDay())->format('Y-m-d H:i:s')), $end
                         );
                         foreach ($dates as $date) {
                             $occurrence = clone $entry;
