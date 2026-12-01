@@ -5,15 +5,13 @@ namespace Budgetcontrol\jobs\Cli;
 
 use Carbon\Carbon;
 use Ramsey\Uuid\Uuid;
-use Webit\Wrapper\BcMath\BcMathNumber;
 use Budgetcontrol\Library\Definition\Format;
-use Budgetcontrol\Library\Entity\Entry as EntityEntry;
 use Budgetcontrol\Library\Entity\Wallet as EntityWallet;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Database\Capsule\Manager as DB;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use Budgetcontrol\Library\Model\Debit;
 use Budgetcontrol\Library\Model\Transfer;
 use Budgetcontrol\Library\Model\Wallet; 
 
@@ -47,6 +45,7 @@ class ManageCreditCardsWallet extends JobCommand
         $creditCards = Wallet::whereIn('type', [EntityWallet::creditCard->value, EntityWallet::creditCardRevolving->value])
         ->where('invoice_date', '<=', Carbon::now()->format(Format::dateTime->value))
         ->where("deleted_at", null)
+        ->where('archived', false)
         ->get();
 
         try {
@@ -68,15 +67,42 @@ class ManageCreditCardsWallet extends JobCommand
 
     private function manageCreditCard(Wallet $creditCard)
     {
-        //first check if the balance is greather then 0
-        if($creditCard->balance < 0) {
-            // you need to create new debit entry
-            $negativEntry = $this->createTransferNegativeEntry($creditCard);
-            $positiveEntry = $this->createTransferPositiveEntry($creditCard);
-            $this->updateTransferRelastionField($negativEntry, $positiveEntry);
+        DB::transaction(function () use ($creditCard): void {
+            $creditCard = Wallet::where('id', $creditCard->id)->lockForUpdate()->firstOrFail();
+            if (Carbon::parse($creditCard->invoice_date)->startOfDay()->gt(Carbon::today())) {
+                return;
+            }
+
+            // Calculate once, before either side of the payment changes a balance.
+            $amount = $this->installmentAmount($creditCard);
+            if ($amount > 0) {
+                Wallet::where('id', $creditCard->payment_account)
+                    ->where('workspace_id', $creditCard->workspace_id)
+                    ->lockForUpdate()->firstOrFail();
+                $negativeEntry = $this->createTransferNegativeEntry($creditCard, $amount);
+                $positiveEntry = $this->createTransferPositiveEntry($creditCard, $amount);
+                $this->updateTransferRelastionField($negativeEntry, $positiveEntry);
+            }
+
+            $this->changeWalletDate($creditCard);
+        });
+    }
+
+    protected function installmentAmount(Wallet $wallet): float
+    {
+        $balance = max(0.0, -(float) $wallet->balance);
+        if ($balance === 0.0 || $wallet->type === EntityWallet::creditCard->value) {
+            return $balance;
         }
 
-        $this->changeWalletDate($creditCard);
+        $type = $wallet->installement_type ?? 'fixed';
+        $value = (float) $wallet->installement_value;
+        if (!in_array($type, ['fixed', 'percentage'], true) || !is_finite($value) || $value <= 0 || ($type === 'percentage' && $value > 100)) {
+            throw new \InvalidArgumentException('Invalid revolving installment configuration');
+        }
+
+        $amount = $type === 'percentage' ? $balance * $value / 100 : $value;
+        return round(min($balance, $amount), 2);
     }
 
     /**
@@ -86,23 +112,13 @@ class ManageCreditCardsWallet extends JobCommand
      *
      * @return Transfer
      */
-    protected function createTransferNegativeEntry(Wallet $wallet): Transfer
+    protected function createTransferNegativeEntry(Wallet $wallet, ?float $amount = null): Transfer
     {
-        $amount = function() use($wallet): float {
-            $value = $wallet->installement_value * -1;
-            // if is not revolving card return the balance
-            if($wallet->type === EntityWallet::creditCard->value) {
-                return $wallet->balance * -1;
-            }
-            return (float) $value >= $wallet->balance ? $wallet->installement_value : $wallet->balance * -1;
-        };
-
+        $amount = $amount ?? $this->installmentAmount($wallet);
         $entry = $this->createTransferEntry($wallet);
         $entry->account_id = $wallet->payment_account;
-        $entry->amount = $amount(); // shoulde be negative
+        $entry->amount = -$amount;
         $entry->save();
-
-        $this->updateWalletBalance($wallet->payment_account, $amount());
 
         Log::debug("Save new debit entry [NEGATIVE] ".json_encode($entry->toArray()));
 
@@ -117,19 +133,13 @@ class ManageCreditCardsWallet extends JobCommand
      *
      * @return Transfer The created debit entry.
      */
-    protected function createTransferPositiveEntry(Wallet $wallet): Transfer
+    protected function createTransferPositiveEntry(Wallet $wallet, ?float $amount = null): Transfer
     {
-        $amount = function()use($wallet) {
-            $value = $wallet->installement_value * -1;
-            return $value >= $wallet->balance ? $wallet->installement_value : $wallet->balance  * -1;
-        };
-
+        $amount = $amount ?? $this->installmentAmount($wallet);
         $entry = $this->createTransferEntry($wallet);
         $entry->account_id = $wallet->id;
-        $entry->amount = $amount() * -1;
+        $entry->amount = $amount;
         $entry->save();
-
-        $this->updateWalletBalance($wallet->id, $amount() * -1);
 
         Log::debug("Save new debit entry [POSITIVE] ".json_encode($entry->toArray()));
 
@@ -178,7 +188,6 @@ class ManageCreditCardsWallet extends JobCommand
         $entry->currency_id = $wallet->currency;
         $entry->payment_type = 2; //FIXME:
         $entry->category_id = 75; //FIXME:
-        // $entry->type = EntityEntry::debit->value; FIXME:
         $entry->workspace_id = $wallet->workspace_id;
         $entry->transfer = true;
 
@@ -196,30 +205,14 @@ class ManageCreditCardsWallet extends JobCommand
     private function changeWalletDate(Wallet $wallet): void
     {
         // move date to next month
-        $newInvoiceDate = Carbon::parse($wallet->invoice_date)->addMonth();
-        $newClosingDate = Carbon::parse($wallet->closing_date)->addMonth();
+        $newInvoiceDate = Carbon::parse($wallet->invoice_date)->addMonthNoOverflow();
+        $newClosingDate = Carbon::parse($wallet->closing_date)->addMonthNoOverflow();
 
         $wallet->invoice_date = $newInvoiceDate->format(Format::date->value . ' 00:00:00');
         $wallet->closing_date = $newClosingDate->format(Format::date->value . ' 00:00:00');
         $wallet->save();
 
         log::debug('Credit card updated', ['creditCard' => $wallet->toArray()]);
-    }
-
-    /**
-     * Updates the balance of a specified wallet.
-     *
-     * @param int $walletId The ID of the wallet to update.
-     * @param float|int $balance The new amount to set for the wallet.
-     */
-    private function updateWalletBalance(int $walletId, float|int $amount)
-    {
-        $wallet = Wallet::where('id', $walletId)->first();
-        $newWalletBalance = $wallet->balance - $amount;
-        $wallet->balance = $newWalletBalance;
-        $wallet->save();
-
-        Log::debug("New Wallet balance for {$wallet->id} [$newWalletBalance]");
     }
 
 }
