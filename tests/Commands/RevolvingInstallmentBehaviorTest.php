@@ -6,30 +6,18 @@ use Budgetcontrol\jobs\Cli\ManageCreditCardsWallet;
 use Budgetcontrol\Library\Model\Transfer;
 use Budgetcontrol\Library\Model\Wallet;
 use Carbon\Carbon;
-use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
-final class RevolvingInstallmentBehaviorTest extends TestCase
+final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
 {
-    private DB $db;
     private ManageCreditCardsWallet $command;
-    private ?string $previousAppKey;
 
     protected function setUp(): void
     {
-        $this->previousAppKey = $_ENV['APP_KEY'] ?? null;
-        $_ENV['APP_KEY'] = 'base64:' . base64_encode(str_repeat('k', 32));
+        parent::setUp();
         Carbon::setTestNow('2026-12-01 12:00:00');
-        Log::swap(new NullLogger());
-        $this->db = new DB();
-        $this->db->addConnection(['driver' => 'sqlite', 'database' => ':memory:']);
-        $this->db->setAsGlobal();
-        $this->db->bootEloquent();
         $this->db->schema()->create('wallets', function (Blueprint $table): void {
             $table->increments('id');
             $table->integer('workspace_id')->default(1);
@@ -87,18 +75,6 @@ final class RevolvingInstallmentBehaviorTest extends TestCase
                 return parent::createTransferPositiveEntry($wallet, $amount);
             }
         };
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        Log::clearResolvedInstance('log');
-        if ($this->previousAppKey === null) {
-            unset($_ENV['APP_KEY']);
-        } else {
-            $_ENV['APP_KEY'] = $this->previousAppKey;
-        }
-        $this->db->getConnection()->disconnect();
     }
 
     public function testPercentagePaymentUpdatesBothBalancesAndCreatesBalancedTransfers(): void

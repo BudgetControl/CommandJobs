@@ -9,17 +9,14 @@ use Budgetcontrol\jobs\Service\PushNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Schema\Blueprint;
-use PHPUnit\Framework\TestCase;
 
-class BillReminderBehaviorTest extends TestCase
+class BillReminderBehaviorTest extends InMemoryDatabaseTestCase
 {
     protected function setUp(): void
     {
+        parent::setUp();
         Carbon::setTestNow('2026-11-30 12:00:00');
-        $db = new Capsule();
-        $db->addConnection(['driver' => 'sqlite', 'database' => ':memory:']);
-        $db->setAsGlobal();
-        $db->bootEloquent();
+        $db = $this->db;
         $db->schema()->create('entries', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('uuid');
@@ -42,11 +39,6 @@ class BillReminderBehaviorTest extends TestCase
             $table->dateTime('end_date_time')->nullable();
             $table->softDeletes();
         });
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
     }
 
     public function testOnlyPlannedExpensesAndDebitsDueTomorrowAreSelected(): void

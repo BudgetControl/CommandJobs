@@ -90,6 +90,10 @@ class YourCommandTest extends CommandTestCase
 
 ## Notes
 
+- Tests using a temporary SQLite database should extend `Commands/InMemoryDatabaseTestCase.php`.
+  It restores the application's Capsule, Eloquent resolver and event dispatcher,
+  Facade application, clock and encryption key after each test. This allows behavior
+  tests to run alongside the PostgreSQL command suite without changing later tests.
 - Some tests (like database operations) may need to be adjusted for CI/CD environments
 - Mock external dependencies when necessary
 - Keep tests focused and independent
