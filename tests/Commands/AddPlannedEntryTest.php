@@ -74,6 +74,8 @@ class AddPlannedEntryTest extends CommandTestCase
         $capsule->bootEloquent();
 
         $schema = $capsule->schema();
+        $schema->create('wallets', function (Blueprint $table): void { $table->increments('id'); });
+        $capsule->table('wallets')->insert(['id' => 1]);
         $schema->create('planned_entries', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('uuid')->unique();

@@ -123,6 +123,9 @@ class InstallDemoData extends JobCommand
             "workspace_id" => $workspace->id
         ]);
 
+        $wallet->opening_balance = 3000.00;
+        $wallet->save();
+
         // Create workspace settings
         $output->writeln('Create workspace settings');
         Log::debug('Create workspace settings');

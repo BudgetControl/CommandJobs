@@ -13,13 +13,12 @@ class EntryRepository extends Repository {
      */
     public function entryOfCurrentTime()
     {
-        $query = "SELECT id 
+        $query = "SELECT id, workspace_id
             FROM entries 
-            WHERE DATE(date_time) <= CURRENT_DATE 
+            WHERE date_time <= ?
             AND deleted_at IS NULL 
-            AND planned = true;
-            ;";
-        $results = DB::select($query);
+            AND planned = true;";
+        $results = DB::select($query, [Carbon::now()->format('Y-m-d H:i:s')]);
 
         if(empty($results)) {
             return null;
