@@ -48,7 +48,14 @@ in Sync. Configure each bank account with a manual sync first, then schedule:
 php console bank:sync
 ```
 
-The command returns a nonzero exit status if any account fails. Keep the service
+When a wallet is no longer synchronized (consent expired or closed by the bank),
+the command sends one email and one push to the user who linked it, through the
+Notifications service (`NOTIFICATION_MS_URL`). Failed messages are retried on
+the next run, one channel at a time. This requires the Schema Registry migration
+`20261223000000_track_out_of_sync_wallets.php`; without it no message is sent.
+
+The command returns a nonzero exit status if any account or notification fails.
+Wallets waiting for the user to reconnect are not counted as failures. Keep the service
 endpoint on the private network.
 
 # Payment due reminders
