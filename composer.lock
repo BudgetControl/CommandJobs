@@ -277,16 +277,16 @@
         },
         {
             "name": "budgetcontrol/schema-registry-service",
-            "version": "v1.7.0",
+            "version": "v1.8.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/BudgetControl/Schema-Registry-Service.git",
-                "reference": "4ed89051b18d27da605c09a129114bd3f1601f06"
+                "reference": "546103a8581e39580ce773f27d8b3129728ff559"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/BudgetControl/Schema-Registry-Service/zipball/4ed89051b18d27da605c09a129114bd3f1601f06",
-                "reference": "4ed89051b18d27da605c09a129114bd3f1601f06",
+                "url": "https://api.github.com/repos/BudgetControl/Schema-Registry-Service/zipball/546103a8581e39580ce773f27d8b3129728ff559",
+                "reference": "546103a8581e39580ce773f27d8b3129728ff559",
                 "shasum": ""
             },
             "require": {
@@ -306,10 +306,10 @@
             ],
             "description": "An API Schema Registry is a centralized service that manages and distributes database schema definitions",
             "support": {
-                "source": "https://github.com/BudgetControl/Schema-Registry-Service/tree/v1.7.0",
+                "source": "https://github.com/BudgetControl/Schema-Registry-Service/tree/v1.8.0",
                 "issues": "https://github.com/BudgetControl/Schema-Registry-Service/issues"
             },
-            "time": "2026-12-21T17:07:08+00:00"
+            "time": "2026-12-23T18:00:18+00:00"
         },
         {
             "name": "budgetcontrol/seeds",
