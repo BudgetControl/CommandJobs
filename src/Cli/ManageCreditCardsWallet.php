@@ -68,13 +68,17 @@ class ManageCreditCardsWallet extends JobCommand
     private function manageCreditCard(Wallet $creditCard)
     {
         DB::transaction(function () use ($creditCard): void {
+            // All writers acquire multiple wallet locks in the same order.
+            Wallet::whereIn('id', array_filter([$creditCard->id, $creditCard->payment_account]))
+                ->orderBy('id')->lockForUpdate()->get();
             $creditCard = Wallet::where('id', $creditCard->id)->lockForUpdate()->firstOrFail();
             if (Carbon::parse($creditCard->invoice_date)->startOfDay()->gt(Carbon::today())) {
                 return;
             }
 
             // Calculate once, before either side of the payment changes a balance.
-            $amount = $this->installmentAmount($creditCard);
+            $balance = DB::table('aggregated_balances')->where('id', $creditCard->id)->value('balance');
+            $amount = $this->installmentAmount($creditCard, (float) $balance);
             if ($amount > 0) {
                 Wallet::where('id', $creditCard->payment_account)
                     ->where('workspace_id', $creditCard->workspace_id)
@@ -88,9 +92,9 @@ class ManageCreditCardsWallet extends JobCommand
         });
     }
 
-    protected function installmentAmount(Wallet $wallet): float
+    protected function installmentAmount(Wallet $wallet, ?float $currentBalance = null): float
     {
-        $balance = max(0.0, -(float) $wallet->balance);
+        $balance = max(0.0, -($currentBalance ?? (float) $wallet->balance));
         if ($balance === 0.0 || $wallet->type === EntityWallet::creditCard->value) {
             return $balance;
         }

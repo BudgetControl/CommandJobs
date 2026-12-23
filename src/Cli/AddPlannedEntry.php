@@ -107,6 +107,7 @@ class AddPlannedEntry extends JobCommand
             foreach ($data as $entry) {
                 $this->workspaceIds[] = $entry->workspace_id;
                 $dateTime = Carbon::parse($entry->date_time)->format(Format::dateTime->value);
+                DB::table('wallets')->where('id', $entry->account_id)->lockForUpdate()->first();
 
                 $entryToInsert = new Entry([Entries::workspace_id => $entry->workspace_id]);
                 $entryToInsert->transfer = 0;

@@ -9,6 +9,10 @@ use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Tester\CommandTester;
+use Phinx\Db\Adapter\SQLiteAdapter;
+use Symfony\Component\Console\Output\NullOutput;
+
+require_once (getenv('BUDGETCONTROL_BALANCE_MIGRATION') ?: __DIR__ . '/../../vendor/budgetcontrol/schema-registry-service/resources/migrations/20261221000000_calculate_manual_wallet_balances.php');
 
 final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
 {
@@ -55,16 +59,18 @@ final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
             $table->timestamps();
             $table->softDeletes();
         });
-        // Schema Registry >= v1.5.6 owns wallet balance updates through database triggers.
-        $this->db->getConnection()->statement('CREATE TRIGGER apply_wallet_payment AFTER INSERT ON entries
-            WHEN NEW.confirmed = 1 AND NEW.planned = 0 AND NEW.deleted_at IS NULL
-            BEGIN UPDATE wallets SET balance = balance + NEW.amount WHERE id = NEW.account_id; END');
+        $this->db->getConnection()->statement('CREATE TABLE sync_account_settings (account_id INTEGER, workspace_id INTEGER)');
+        $this->db->getConnection()->statement('CREATE VIEW aggregated_balances AS SELECT * FROM wallets');
+        $migration = new \CalculateManualWalletBalances('test', 20261221000000, null, new NullOutput());
+        $migration->setAdapter(new SQLiteAdapter(['adapter' => 'sqlite', 'connection' => $this->db->getConnection()->getPdo(), 'name' => ':memory:'], null, new NullOutput()));
+        $migration->up();
         $this->db->table('wallets')->insert(['id' => 1, 'balance' => 1000]);
         $this->db->table('wallets')->insert([
             'id' => 2, 'type' => 'credit-card-revolving', 'balance' => -500,
             'installement' => true, 'installement_type' => 'percentage', 'installement_value' => 10,
             'payment_account' => 1, 'invoice_date' => '2026-12-01', 'closing_date' => '2026-11-20',
         ]);
+        $this->db->getConnection()->statement('UPDATE wallets SET opening_balance = balance');
         $this->command = new class extends ManageCreditCardsWallet {
             public bool $failCredit = false;
             protected function invokeClearCache(string $pattern, ?int $workspaceId = null): void {}
@@ -80,8 +86,8 @@ final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
     public function testPercentagePaymentUpdatesBothBalancesAndCreatesBalancedTransfers(): void
     {
         self::assertSame(0, (new CommandTester($this->command))->execute([]));
-        self::assertSame(950.0, (float) Wallet::find(1)->balance);
-        self::assertSame(-450.0, (float) Wallet::find(2)->balance);
+        self::assertSame(950.0, $this->balance(1));
+        self::assertSame(-450.0, $this->balance(2));
         $entries = $this->db->table('entries')->orderBy('id')->get();
         self::assertCount(2, $entries);
         self::assertSame(-50.0, (float) $entries[0]->amount);
@@ -100,18 +106,24 @@ final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
         Carbon::setTestNow('2027-01-01 12:00:00');
         self::assertSame(0, (new CommandTester($this->command))->execute([]));
 
-        self::assertSame(905.0, (float) Wallet::find(1)->balance);
-        self::assertSame(-405.0, (float) Wallet::find(2)->balance);
+        self::assertSame(905.0, $this->balance(1));
+        self::assertSame(-405.0, $this->balance(2));
     }
 
     #[DataProvider('paymentConfigurations')]
     public function testPaymentRules(array $configuration, float $expectedPayment): void
     {
+        if (array_key_exists('balance', $configuration)) $configuration['opening_balance'] = $configuration['balance'];
         $this->db->table('wallets')->where('id', 2)->update($configuration);
         self::assertSame(0, (new CommandTester($this->command))->execute([]));
-        self::assertSame(1000 - $expectedPayment, (float) Wallet::find(1)->balance);
+        self::assertSame(1000 - $expectedPayment, $this->balance(1));
         $amount = (float) ($this->db->table('entries')->where('account_id', 2)->value('amount') ?? 0);
         self::assertSame($expectedPayment, $amount);
+    }
+
+    private function balance(int $id): float
+    {
+        return (float) $this->db->table('aggregated_balances')->where('id', $id)->value('balance');
     }
 
     public static function paymentConfigurations(): array
@@ -140,8 +152,8 @@ final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
         } catch (\RuntimeException $exception) {
             self::assertSame('Simulated credit failure', $exception->getMessage());
         }
-        self::assertSame(1000.0, (float) Wallet::find(1)->balance);
-        self::assertSame(-500.0, (float) Wallet::find(2)->balance);
+        self::assertSame(1000.0, $this->balance(1));
+        self::assertSame(-500.0, $this->balance(2));
         self::assertSame(0, $this->db->table('entries')->count());
         self::assertStringStartsWith('2026-12-01', Wallet::find(2)->invoice_date);
     }
@@ -152,5 +164,22 @@ final class RevolvingInstallmentBehaviorTest extends InMemoryDatabaseTestCase
         $this->db->table('wallets')->where('id', 2)->update(['invoice_date' => '2027-01-31']);
         self::assertSame(0, (new CommandTester($this->command))->execute([]));
         self::assertStringStartsWith('2027-02-28', Wallet::find(2)->invoice_date);
+    }
+
+    public function testLinkedCardKeepsItsBankSnapshotAfterThePayment(): void
+    {
+        $this->db->table('sync_account_settings')->insert(['account_id' => 2, 'workspace_id' => 1]);
+        self::assertSame(0, (new CommandTester($this->command))->execute([]));
+        self::assertSame(950.0, $this->balance(1));
+        self::assertSame(-500.0, $this->balance(2));
+        self::assertSame(-500.0, (float) Wallet::find(2)->balance);
+    }
+
+    public function testLinkedPaymentAccountKeepsItsBankSnapshot(): void
+    {
+        $this->db->table('sync_account_settings')->insert(['account_id' => 1, 'workspace_id' => 1]);
+        self::assertSame(0, (new CommandTester($this->command))->execute([]));
+        self::assertSame(1000.0, $this->balance(1));
+        self::assertSame(-450.0, $this->balance(2));
     }
 }

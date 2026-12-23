@@ -3,14 +3,14 @@
 namespace Budgetcontrol\jobs\Cli;
 
 use Throwable;
-use Brick\Math\BigNumber;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Budgetcontrol\jobs\Domain\Model\Entry;
-use Budgetcontrol\jobs\Domain\Model\Wallet;
 use Budgetcontrol\jobs\Domain\Repository\EntryRepository;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
+use Illuminate\Database\Capsule\Manager as DB;
 
 /**
  * Class ActivatePlannedEntry
@@ -49,19 +49,32 @@ class ActivatePlannedEntry extends JobCommand
                 return Command::SUCCESS;
             }
 
-            $workspaceIds = [];
             foreach ($entries as $currentEntry) {
-                $workspaceIds[] = $currentEntry->workspace_id;
-                $entry = Entry::find($currentEntry->id);
-                $entry->planned = false;
-                $entry->save();
-
-            }
-
-            if(!empty($workspaceIds)) {
-                foreach (array_unique($workspaceIds) as $workspaceId) {
-                    $this->invokeClearCache('entry', $workspaceId);
-                }
+                $changed = DB::transaction(function () use ($currentEntry): array {
+                    $seed = Entry::where('id', $currentEntry->id)->whereNull('deleted_at')->first();
+                    if (!$seed) return [];
+                    $group = Entry::whereIn('uuid', array_filter([$seed->uuid, $seed->transfer_relation]))
+                        ->whereNull('deleted_at')->orderBy('uuid')->lockForUpdate()->get();
+                    $entry = $group->firstWhere('id', $currentEntry->id);
+                    if (!$entry || !$entry->planned || Carbon::parse($entry->date_time)->isFuture()) return [];
+                    if ($entry->transfer_relation !== $seed->transfer_relation
+                        || ($entry->transfer_relation && !$group->firstWhere('uuid', $entry->transfer_relation))) {
+                        throw new \RuntimeException('Incomplete planned transfer; retry after repairing its relation');
+                    }
+                    DB::table('wallets')->whereIn('id', $group->pluck('account_id')->filter()->all())
+                        ->orderBy('id')->lockForUpdate()->get();
+                    foreach ($group as $item) {
+                        if (Carbon::parse($item->date_time)->isFuture()
+                            || ($item->transfer_relation && $item->transfer_relation !== ($item->uuid === $entry->uuid ? $entry->transfer_relation : $entry->uuid))) {
+                            throw new \RuntimeException('Inconsistent planned transfer');
+                        }
+                        $item->planned = false;
+                        $item->save();
+                    }
+                    return $group->pluck('workspace_id')->all();
+                });
+                // Invalidate each committed group even if a later group fails.
+                foreach (array_unique($changed) as $workspaceId) $this->invokeClearCache('entry', $workspaceId);
             }
 
             $this->heartbeats(env('HEARTBEAT_ACTIVATE_PLANNED_ENTRY'));
